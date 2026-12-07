@@ -76,3 +76,12 @@ async def test_unhandled_error_returns_500_with_request_id() -> None:
     assert response.status_code == 500
     assert response.headers["X-Request-ID"] == "err-1"
     assert response.json() == {"detail": "Internal Server Error", "request_id": "err-1"}
+
+
+def test_webhook_mode_without_a_secret_refuses_to_start() -> None:
+    from app.errors import ConfigError
+
+    settings = make_test_settings(telegram_mode="webhook")
+
+    with pytest.raises(ConfigError):
+        create_app(settings)

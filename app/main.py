@@ -1,7 +1,8 @@
 """FastAPI entry point.
 
-Phase 0 only exposes `GET /health`. Later phases add the Telegram webhook
-(Phase 1) and the Apple Health webhook (Phase 6) here.
+Routes: `GET /health` always; `POST /telegram/webhook` when TELEGRAM_MODE=webhook
+(on Railway). Locally the bot runs separately by polling (`make bot`). The Apple
+Health webhook arrives in Phase 6.
 
 Run locally with `make dev`. Uvicorn calls `create_app()` itself (the `--factory`
 flag), so there is no module-level app object to share state through.
@@ -9,7 +10,8 @@ flag), so there is no module-level app object to share state through.
 
 import re
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from typing import Annotated, Literal
 
 import structlog
@@ -21,6 +23,9 @@ from app import __version__
 from app.config import Settings, get_settings
 from app.errors import ConfigError
 from app.log import configure_logging, get_logger
+from app.telegram.runtime import ALLOWED_UPDATES, build_application
+from app.telegram.types import BotApplication
+from app.telegram.webhook import build_webhook_router
 
 log = get_logger(__name__)
 
@@ -87,12 +92,63 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app_settings = settings or get_settings()
     configure_logging(app_settings)
 
-    app = FastAPI(title="Mizan", version=__version__)
+    telegram_application = _webhook_application(app_settings)
+    app = FastAPI(title="Mizan", version=__version__, lifespan=_lifespan(telegram_application))
     app.state.settings = app_settings
     app.middleware("http")(bind_request_id)
     app.add_api_route(
         "/health", health, methods=["GET"], response_model=HealthResponse, tags=["ops"]
     )
 
-    log.info("app_created", env=app_settings.app_env)
+    if telegram_application is not None and app_settings.telegram_webhook_secret is not None:
+        app.include_router(
+            build_webhook_router(telegram_application, app_settings.telegram_webhook_secret)
+        )
+
+    log.info("app_created", env=app_settings.app_env, telegram_mode=app_settings.telegram_mode)
     return app
+
+
+def _webhook_application(settings: Settings) -> BotApplication | None:
+    """The Telegram application when running in webhook mode, else None."""
+    if settings.telegram_mode != "webhook":
+        return None
+    if settings.telegram_webhook_secret is None:
+        raise ConfigError("TELEGRAM_WEBHOOK_SECRET is required in webhook mode")
+    return build_application(settings, use_updater=False)
+
+
+def _lifespan(
+    telegram_application: BotApplication | None,
+) -> Callable[[FastAPI], AbstractAsyncContextManager[None]]:
+    """Start the Telegram application with the web app, and stop it on shutdown.
+
+    In webhook mode nothing calls the library's own `post_init` hook (that's only
+    done by its polling runner), so we call the hooks here ourselves: they open
+    and close the database pool.
+    """
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
+        if telegram_application is None:
+            yield
+            return
+        await telegram_application.initialize()
+        started = False
+        try:
+            if telegram_application.post_init is not None:
+                await telegram_application.post_init(telegram_application)
+            await telegram_application.start()
+            started = True
+            log.info("telegram_webhook_ready", allowed_updates=ALLOWED_UPDATES)
+            yield
+        finally:
+            # Runs on normal shutdown AND if startup failed half-way, so the
+            # database pool and the bot's connections are never left open.
+            if started:
+                await telegram_application.stop()
+            await telegram_application.shutdown()
+            if telegram_application.post_shutdown is not None:
+                await telegram_application.post_shutdown(telegram_application)
+
+    return lifespan

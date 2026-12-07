@@ -38,6 +38,10 @@ def configure_logging(settings: Settings) -> None:
         # the configuration applied later in create_app().
         cache_logger_on_first_use=False,
     )
+    # The HTTP client logs every request URL at INFO, and Telegram URLs contain the
+    # bot token. Keep those libraries at WARNING so the token never reaches logs.
+    for noisy_library in ("httpx", "httpcore", "telegram"):
+        logging.getLogger(noisy_library).setLevel(logging.WARNING)
 
 
 def get_logger(name: str) -> structlog.typing.FilteringBoundLogger:

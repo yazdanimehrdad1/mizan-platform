@@ -17,6 +17,20 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-latest
+    # Throwaway Postgres for the database tests (same version as docker-compose.yml).
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: localdev
+        ports:
+          - 54330:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s --health-timeout 3s --health-retries 15
+    env:
+      TEST_DATABASE_ADMIN_URL: postgresql://postgres:localdev@127.0.0.1:54330/postgres
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6

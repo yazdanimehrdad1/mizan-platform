@@ -4,12 +4,13 @@ A Telegram-based AI health and weight-loss coach. See [docs/FEATURE_SPEC.md](doc
 
 ## Quick start
 
-Requires [uv](https://docs.astral.sh/uv/) and `make`.
+Requires [uv](https://docs.astral.sh/uv/), `make` and Docker.
 
 ```sh
 make install   # installs Python 3.12 + dependencies
-make check     # format check, lint, type check, tests
-make dev       # runs the app at http://127.0.0.1:8000 (try /health)
+make check     # starts local Postgres; format check, lint, type check, tests
+make migrate   # creates the tables in DATABASE_URL
+make bot       # runs the Telegram bot on your computer
 ```
 
 Configuration: copy `env.example` to `.env` and fill it in. `.env` is never committed.

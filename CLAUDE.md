@@ -25,16 +25,20 @@ If FEATURE_SPEC and MASTER_PROMPT conflict, stop and ask the owner.
 - Prompt text lives only in `/prompts` (`master.md` + module + task + DB context). Never hard-code prompt text in Python.
 - `app/core/` and `app/contracts/` are pure: no I/O, no network, no DB, no clock reads (pass `now` in). Side effects live only in `app/db/` and `app/services/`.
 - Storage is always metric (g, ml, kg, cm, kcal); keep the user's words in `raw_input`.
+- Database access only through `app/db/` and always inside `Database.user_scope(user_id)`: RLS (D-015) limits each transaction to that user. `asyncpg` is used only in `app/db/database.py` and `app/db/migrate.py`.
+- Telegram handlers stay thin: `app/telegram/bot.py` translates to `Conversation` (no Telegram types), which holds the logic.
 
 ## Commands
 | Command | What it does |
 | --- | --- |
 | `make install` | `uv sync`: Python 3.12 + locked dependencies |
-| `make dev` | Run the app locally with reload (`create_app` factory) |
-| `make test` | Unit + contract tests (no paid API calls) |
+| `make dev` | Run the web app locally with reload (`create_app` factory) |
+| `make bot` | Run the Telegram bot locally (polling) |
+| `make db-up` / `make db-down` | Start / stop the local Docker Postgres |
+| `make test` | All tests incl. database tests (starts Docker Postgres; no paid API calls) |
 | `make check` | All gates as CI runs them: format check, lint, pyright, pytest |
 | `make eval` | Golden-message evals against real LLMs (costs money) |
-| `make migrate` | Apply SQL migrations (Phase 1+) |
+| `make migrate` | Apply SQL migrations to `DATABASE_URL`, set the app role's password |
 | `make deploy` | Deploy to Railway (Phase 6) |
 
 Use `uv run <cmd>` for anything else. Never `pip install`, never bare `python`, never hand-edit `uv.lock`.

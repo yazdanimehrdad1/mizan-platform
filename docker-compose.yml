@@ -1,0 +1,39 @@
+# Local Postgres for development and tests only (D-014). The real database is Supabase.
+# The password below is for this throwaway local container, not a real secret.
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: localdev
+      POSTGRES_DB: mizan
+    ports:
+      - "54329:5432"   # unusual host port so it never clashes with another Postgres
+    volumes:
+      - mizan-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  # Separate server for tests: test runs create and drop databases and set role
+  # passwords (roles are server-wide), so they must never share the dev server.
+  # Data lives in memory (tmpfs): fast, and gone when the container stops.
+  postgres-test:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: localdev
+    ports:
+      - "54330:5432"
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+volumes:
+  mizan-pgdata:

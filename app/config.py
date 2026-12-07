@@ -50,6 +50,18 @@ class Settings(BaseSettings):
     # Owner gets a Telegram alert when one day's LLM/API spend passes this.
     daily_cost_alert_usd: float = Field(default=1.0, gt=0)
 
+    # --- Telegram -------------------------------------------------------------
+    # "polling" on a laptop (`make bot`), "webhook" on Railway (D-016).
+    telegram_mode: Literal["polling", "webhook"] = "polling"
+    # The owner's numeric Telegram id; the only user allowed in before invites (D-018).
+    owner_telegram_id: int | None = None
+
+    # --- Database (D-013, D-015) ---------------------------------------------
+    # Admin connection: used ONLY by `make migrate` to change the schema.
+    database_url: SecretStr | None = None
+    # Limited `mizan_app` role: used by the running app; RLS applies to it.
+    app_database_url: SecretStr | None = None
+
     # --- Secrets (used from Phase 1 onward) ----------------------------------
     telegram_bot_token: SecretStr | None = None
     telegram_webhook_secret: SecretStr | None = None

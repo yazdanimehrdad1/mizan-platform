@@ -15,3 +15,7 @@ class ConfigError(MizanError):
 
 class ContractValidationError(MizanError):
     """An LLM response did not match its pydantic contract (after the retry)."""
+
+
+class DatabaseError(MizanError):
+    """The database did something unexpected (e.g. returned no id after an insert)."""

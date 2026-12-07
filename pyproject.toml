@@ -5,16 +5,19 @@ description = "Telegram-based AI health and weight-loss coach"
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [
+    "asyncpg>=0.32.0",
     "fastapi>=0.165.2",
+    "httpx>=0.29.0",
     "pydantic>=2.14.4",
     "pydantic-settings>=2.16.4",
+    "python-telegram-bot>=22.1",
     "structlog>=26.1.0",
+    "tzdata>=2026.6",
     "uvicorn>=0.56.0",
 ]
 
 [dependency-groups]
 dev = [
-    "httpx>=0.29.0",
     "pyright>=1.1.414",
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",
@@ -32,6 +35,9 @@ src = ["."]
 # E/W: pycodestyle, F: pyflakes, I: import order, B: bugbear, UP: modern syntax,
 # ASYNC: async pitfalls, SIM: simplifications, RUF: ruff-specific checks.
 select = ["E", "W", "F", "I", "B", "UP", "ASYNC", "SIM", "RUF"]
+# RUF001/RUF003 flag letters that look like Latin ones. This app is bilingual
+# (Persian text, digits and quotes appear on purpose), so they would only be noise.
+ignore = ["RUF001", "RUF003"]
 
 [tool.pyright]
 # Strict type checking (decision D-003 in docs/DECISIONS.md: pyright replaces mypy).
