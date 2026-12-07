@@ -1,0 +1,53 @@
+[project]
+name = "mizan-platform"
+version = "0.0.1"
+description = "Telegram-based AI health and weight-loss coach"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "fastapi>=0.165.2",
+    "pydantic>=2.14.4",
+    "pydantic-settings>=2.16.4",
+    "structlog>=26.1.0",
+    "uvicorn>=0.56.0",
+]
+
+[dependency-groups]
+dev = [
+    "httpx>=0.29.0",
+    "pyright>=1.1.414",
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+    "ruff>=0.17.6",
+]
+
+# --- Tooling -----------------------------------------------------------------
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["."]
+
+[tool.ruff.lint]
+# E/W: pycodestyle, F: pyflakes, I: import order, B: bugbear, UP: modern syntax,
+# ASYNC: async pitfalls, SIM: simplifications, RUF: ruff-specific checks.
+select = ["E", "W", "F", "I", "B", "UP", "ASYNC", "SIM", "RUF"]
+
+[tool.pyright]
+# Strict type checking (decision D-003 in docs/DECISIONS.md: pyright replaces mypy).
+pythonVersion = "3.12"
+typeCheckingMode = "strict"
+include = ["app", "tests"]
+venvPath = "."
+venv = ".venv"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+# Golden evals call real LLMs and cost money; they only run via `make eval`.
+addopts = "-m 'not eval'"
+markers = ["eval: golden-message evals that call real LLM APIs (run with `make eval`)"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["app", "tests"]

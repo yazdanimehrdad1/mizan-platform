@@ -1,0 +1,37 @@
+# Secrets: never commit. Real values live in env vars (Railway) or a local .env.
+.env
+.env.*
+*.pem
+*.key
+credentials*.json
+service-account*.json
+*.p12
+*.pfx
+.envrc
+secrets/
+
+# Python / tooling
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+dist/
+build/
+*.egg-info/
+
+# Generated charts and local scratch output
+/out/
+/tmp/
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Claude Code per-user settings (may hold local permissions)
+.claude/settings.local.json
