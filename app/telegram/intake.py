@@ -29,7 +29,14 @@ from app.db import coaching as coaching_repo
 from app.db import logs as logs_repo
 from app.db.coaching import StoredTargets
 from app.db.database import Database
-from app.db.logs import MealItemRecord, MealRecord, SetRecord, Source, SupplementRecord
+from app.db.logs import (
+    MealItemRecord,
+    MealRecord,
+    SetRecord,
+    Source,
+    StoredMeal,
+    SupplementRecord,
+)
 from app.errors import ExternalServiceError
 from app.log import get_logger
 from app.services import coaching
@@ -52,7 +59,8 @@ from app.telegram.strings import StringCatalog, Strings
 log = get_logger(__name__)
 
 CLARIFY_PREFIX = "log.clarify|"  # pending_step while waiting for a clarifying answer
-RECENT_MEAL_WINDOW = timedelta(hours=12)  # "confirm" / "correct" look this far back
+EDIT_PREFIX = "log.edit|"  # pending_step after ✏️ Edit: the next message fixes that meal
+RECENT_MEAL_WINDOW = timedelta(hours=12)  # "correct" looks this far back
 # A USDA match is trusted only if it lands within this factor of the AI's estimate;
 # otherwise the lookup probably matched the wrong food (e.g. dry vs cooked rice).
 USDA_PLAUSIBLE_FACTOR = 2.0
@@ -201,7 +209,8 @@ class Intake:
             replies += activity.replies
             pending = activity.pending_step
         elif intent == "confirm":
-            replies.append(await self._confirm_recent(user, now))
+            # Meals are saved straight away (D-036); a "yes" / "ok" just gets a nod.
+            replies.append(Reply(strings.text("log.noted")))
         elif intent == "correct":
             corrected = await self._correct_recent(user, now, context, text or "")
             usages += corrected.usages
@@ -229,19 +238,50 @@ class Intake:
         combined = f"{original}\n({answer})" if original else answer
         return await self.handle(user, combined, None, source)
 
+    async def edit_meal(
+        self, user: User, meal_id_text: str, correction: str, source: Source
+    ) -> IntakeResult:
+        """The message after ✏️ Edit: fix that meal with the user's words (D-036)."""
+        strings = self._strings(user)
+        local = self._clock().astimezone(ZoneInfo(user.timezone))
+        await logs_repo.log_message(
+            self._db, user.id, direction="in", kind="text", text=correction, source=source
+        )
+        meal = None
+        try:
+            meal = await logs_repo.get_meal(self._db, user.id, UUID(meal_id_text))
+        except ValueError:
+            log.warning("bad_edit_pending_step")
+        if meal is None:
+            return IntakeResult([Reply(strings.text("log.edit_gone"))])
+        context = await self._logging_context(user, local, has_photo=False)
+        result = await self._correct_meal(user, meal, context, correction)
+        return await self._finish(user, result.replies, list(result.usages), None)
+
+    async def start_edit(self, user: User, meal_id_text: str) -> IntakeResult:
+        """✏️ Edit tapped: ask what to change, and wait for it only if the meal exists."""
+        strings = self._strings(user)
+        meal = None
+        try:
+            meal = await logs_repo.get_meal(self._db, user.id, UUID(meal_id_text))
+        except ValueError:
+            log.warning("bad_edit_button")
+        if meal is None:  # removed meanwhile, or not this user's (RLS)
+            return IntakeResult([Reply(strings.text("log.edit_gone"))])
+        return IntakeResult(
+            [Reply(strings.text("log.edit_ask"))], pending_step=f"{EDIT_PREFIX}{meal.id}"
+        )
+
     async def handle_button(self, user: User, action: str, meal_id_text: str) -> list[Reply]:
-        """Taps on ✓ / ✗ / ⭐ under a meal confirmation."""
+        """Taps on ✗ Remove / ⭐ Save under a logged meal (✏️ Edit: `start_edit`)."""
         strings = self._strings(user)
         try:
             meal_id = UUID(meal_id_text)
         except ValueError:
             return []
-        # A tap answers today's check-in (e.g. midday "Saw your lunch, correct?").
+        # A tap answers today's check-in (e.g. midday "What did you have for lunch?").
         local = self._clock().astimezone(ZoneInfo(user.timezone))
         await coaching_repo.mark_answered(self._db, user.id, day=local.date())
-        if action == "log.ok":
-            done = await logs_repo.confirm_meal(self._db, user.id, meal_id)
-            return [Reply(strings.text("log.confirmed" if done else "log.nothing_to_confirm"))]
         if action == "log.del":
             await logs_repo.delete_meal(self._db, user.id, meal_id)
             return [Reply(strings.text("log.removed"))]
@@ -253,7 +293,6 @@ class Intake:
             await coaching_repo.save_repeat_meal(
                 self._db, user.id, name=name, meal_type=meal.meal_type, items=meal.items
             )
-            await logs_repo.confirm_meal(self._db, user.id, meal_id)
             return [Reply(strings.text("log.saved_usual", name=name))]
         return []
 
@@ -297,7 +336,6 @@ class Intake:
                 return IntakeResult([Reply(reply)], usages=usages)
             items = coaching_repo.items_of(repeat)
             meal_type = repeat.meal_type
-            confirmed = True
         elif draft.clarifying_question and not draft.items:
             return IntakeResult(
                 [Reply(enforce_word_limit(draft.clarifying_question, "clarify"))],
@@ -307,7 +345,6 @@ class Intake:
         else:
             items = [await self._checked_item(item) for item in draft.items]
             meal_type = draft.meal_type
-            confirmed = not draft.needs_confirmation
 
         photo_path = await self._store_photo(user, local, photo) if photo else None
         raw_input = text or ""
@@ -320,7 +357,7 @@ class Intake:
                 eaten_at=local,
                 meal_type=meal_type,
                 confidence=draft.confidence,
-                confirmed=confirmed,
+                confirmed=True,  # no confirmation step; ✏️ Edit fixes it (D-036)
                 raw_input=raw_input,
                 source=source,
                 items=items,
@@ -329,7 +366,7 @@ class Intake:
         )
         targets = await coaching.current_targets(self._db, user, local.date())
         line = self._meal_line(strings, meal_type, items, targets)
-        buttons = [] if confirmed and draft.repeat_meal_name else _meal_buttons(strings, meal_id)
+        buttons = _meal_buttons(strings, meal_id, can_save=not draft.repeat_meal_name)
         return IntakeResult([Reply(line, buttons)], usages=usages)
 
     async def _checked_item(self, item: FoodItem) -> MealItemRecord:
@@ -440,14 +477,6 @@ class Intake:
             log.warning("photo_upload_failed", error_type=type(error).__name__)
             return None
 
-    async def _confirm_recent(self, user: User, now: datetime) -> Reply:
-        strings = self._strings(user)
-        meal = await logs_repo.last_meal_since(self._db, user.id, now - RECENT_MEAL_WINDOW)
-        if meal is None or meal.confirmed:
-            return Reply(strings.text("log.nothing_to_confirm"))
-        await logs_repo.confirm_meal(self._db, user.id, meal.id)
-        return Reply(strings.text("log.confirmed"))
-
     async def _correct_recent(
         self, user: User, now: datetime, context: dict[str, object], correction: str
     ) -> IntakeResult:
@@ -455,6 +484,13 @@ class Intake:
         meal = await logs_repo.last_meal_since(self._db, user.id, now - RECENT_MEAL_WINDOW)
         if meal is None:
             return IntakeResult([Reply(strings.text("log.nothing_to_correct"))])
+        return await self._correct_meal(user, meal, context, correction)
+
+    async def _correct_meal(
+        self, user: User, meal: StoredMeal, context: dict[str, object], correction: str
+    ) -> IntakeResult:
+        """Re-estimate one meal from the user's correction and replace its items."""
+        strings = self._strings(user)
         previous = [
             {"food_name": item.food_name, "grams": item.grams, "kcal": round(item.kcal)}
             for item in meal.items
@@ -475,7 +511,10 @@ class Intake:
             self._db, user.id, meal.id, items, meal_type=result.output.meal_type
         )
         line = self._meal_line(strings, result.output.meal_type, items, None, "log.corrected")
-        return IntakeResult([Reply(line)], usages=usages)
+        # Same buttons again, so the meal can be fixed a second time.
+        return IntakeResult(
+            [Reply(line, _meal_buttons(strings, meal.id, can_save=True))], usages=usages
+        )
 
     # --- Activity, body, sleep, check-ins ------------------------------------------------
 
@@ -845,14 +884,17 @@ def enforce_word_limit(text: str, task: str) -> str:
     return " ".join(words[:high]).rstrip(",;:") + "…"
 
 
-def _meal_buttons(strings: Strings, meal_id: UUID) -> list[list[Button]]:
-    return [
+def _meal_buttons(strings: Strings, meal_id: UUID, *, can_save: bool) -> list[list[Button]]:
+    """Under every logged meal: ✏️ Edit, ✗ Remove and (unless it already is one) ⭐ Save."""
+    rows = [
         [
-            Button(strings.text("button.ok"), f"log.ok|{meal_id}"),
+            Button(strings.text("button.edit"), f"{EDIT_PREFIX}{meal_id}"),
             Button(strings.text("button.remove"), f"log.del|{meal_id}"),
-        ],
-        [Button(strings.text("button.save_usual"), f"log.fav|{meal_id}")],
+        ]
     ]
+    if can_save:
+        rows.append([Button(strings.text("button.save_usual"), f"log.fav|{meal_id}")])
+    return rows
 
 
 def _round_to(value: float, step: int) -> int:

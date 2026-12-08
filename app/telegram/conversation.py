@@ -36,7 +36,7 @@ from app.log import get_logger
 from app.services import coaching
 from app.services.units import format_height, format_volume, format_weight, parse_weight_kg
 from app.telegram import steps
-from app.telegram.intake import CLARIFY_PREFIX, Intake, IntakeResult, Photo, Services
+from app.telegram.intake import CLARIFY_PREFIX, EDIT_PREFIX, Intake, IntakeResult, Photo, Services
 from app.telegram.replies import Attachment, Button, Reply
 from app.telegram.steps import Choice, Invalid, Step, StepContext
 from app.telegram.strings import StringCatalog, Strings
@@ -179,6 +179,12 @@ class Conversation:
                 return answered
             user = await self._set_pending(user, None)  # not an answer: log it normally
             pending = None
+        if pending is not None and pending.startswith(EDIT_PREFIX) and self._intake:
+            user = await self._set_pending(user, None)
+            result = await self._intake.edit_meal(
+                user, pending.removeprefix(EDIT_PREFIX), text, source
+            )
+            return await self._after_intake(user, result)
         if pending is not None and pending.startswith(CLARIFY_PREFIX) and self._intake:
             user = await self._set_pending(user, None)
             result = await self._intake.handle_clarification(user, pending, text, source)
@@ -237,8 +243,16 @@ class Conversation:
         strings = self._strings(user)
         step_key, _, value = data.partition(_BUTTON_SEPARATOR)
         pending = user.pending_step
-        if step_key in ("log.ok", "log.del", "log.fav") and self._intake is not None:
-            if pending is not None and not pending.startswith("onb."):
+        if step_key in ("log.edit", "log.del", "log.fav") and self._intake is not None:
+            if pending is not None and pending.startswith("onb."):
+                return [self._ask_pending(user)]
+            if step_key == "log.edit":
+                # The user's next message (typed or voice) becomes the fix for this meal,
+                # but only if the meal is still there (else that message would be lost).
+                started = await self._intake.start_edit(user, value)
+                await self._set_pending(user, started.pending_step)
+                return started.replies
+            if pending is not None:
                 await self._set_pending(user, None)
             return await self._intake.handle_button(user, step_key, value)
         if step_key == "cmd.delete":
@@ -455,7 +469,7 @@ class Conversation:
         pending = user.pending_step
         if pending is None or pending in _MENUS or pending == "cmd.delete":
             return user
-        if pending.startswith(CLARIFY_PREFIX):
+        if pending.startswith((CLARIFY_PREFIX, EDIT_PREFIX)):
             return user
         prefix, _, name = pending.partition(".")
         if prefix == "onb" and steps.onboarding_step(name) is None:
@@ -630,7 +644,7 @@ class Conversation:
 
 def _free_for_checkin(user: User) -> bool:
     """May a check-in set what the bot waits for? Not over a clarifying question etc."""
-    return user.pending_step is None or user.pending_step.startswith("chk.")
+    return user.pending_step is None or user.pending_step.startswith(("chk.", EDIT_PREFIX))
 
 
 def checkin_question(strings: Strings, question: str) -> Reply:

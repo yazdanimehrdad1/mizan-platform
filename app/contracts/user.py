@@ -59,6 +59,7 @@ class Profile(BaseModel):
     slot_afternoon: time
     slot_night: time
     message_mode: MessageMode
+    daily_reminders: int  # check-in messages per day, night wrap-up excluded (D-035)
 
 
 class ProfileUpdate(BaseModel):
@@ -77,3 +78,4 @@ class ProfileUpdate(BaseModel):
     slot_afternoon: time | None = None
     slot_night: time | None = None
     message_mode: MessageMode | None = None
+    daily_reminders: int | None = Field(default=None, ge=1, le=6)

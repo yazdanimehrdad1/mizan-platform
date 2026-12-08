@@ -62,7 +62,7 @@ The user never fills a form; the AI turns any input into structured data and log
 
 ## Module 4: Smart scheduler
 
-At least three messages a day, but before each one it checks what is already logged and never asks a repeat question. If breakfast is already logged, it only asks for confirmation: "Saw your breakfast, correct?"
+At least three messages a day, but before each one it checks what is already logged and never asks a repeat question. If breakfast is already logged, it only asks for confirmation: "Saw your breakfast, correct?" *(Changed by D-036: no confirmation; each logged meal has ✏️ Edit. Message count is capped by D-035.)*
 
 1. **Morning:** sleep score, morning weight, and one specific recommendation based on yesterday (keep going, or change this).
 2. **Midday:** a short question if breakfast or lunch isn't logged; a water nudge if behind.

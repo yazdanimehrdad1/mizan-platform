@@ -4,9 +4,14 @@ Given the user's local time, their check-in slots, do-not-disturb hours, what is
 already logged today and what was already sent today, decide what to do now:
 
 * send a slot's message (with at most ONE question, and only one that isn't
-  answered yet; if something was logged, only ask to confirm it);
+  answered yet);
 * send at most one reminder for an unanswered question (never stack messages);
 * or skip a slot, with the reason recorded.
+
+Daily reminder budget (D-035): the user picks how many check-in messages they get
+per day (default 3, /settings). Every message sent before the night wrap-up counts:
+the morning, midday and afternoon check-ins and the follow-up reminders. The night
+wrap-up is the day's summary, not a reminder, so it is always sent.
 
 `app/services/scheduler.py` calls this every minute and does the sending (D-011).
 """
@@ -22,7 +27,8 @@ LATE_WINDOW = timedelta(hours=3)  # a slot more than 3 h late (bot was down) is 
 REMIND_AFTER = timedelta(minutes=90)
 WATER_BEHIND_SHARE = 0.4  # at midday, under 40% of the water target -> a nudge
 
-Question = Literal["sleep", "weight", "meal_missing", "confirm_meal", "water", "steps", "workout"]
+Question = Literal["sleep", "weight", "meal_missing", "water", "steps", "workout"]
+DEFAULT_DAILY_REMINDERS = 3
 
 
 @dataclass(frozen=True)
@@ -32,7 +38,6 @@ class DayFacts:
     sleep_logged: bool
     weighed_in: bool
     meal_types: tuple[str, ...]
-    unconfirmed_meal: str | None  # meal type of the latest unconfirmed meal
     water_ml: float
     water_target_ml: float | None
     steps_known: bool
@@ -51,7 +56,7 @@ class SlotRecord:
 class SendSlot:
     slot: Slot
     question: Question | None
-    meal: str | None = None  # for meal_missing / confirm_meal
+    meal: str | None = None  # for meal_missing
     coach_task: str | None = None  # "morning" / "night_wrapup" (40-60 words)
     weekly_report: bool = False  # Monday morning: last 7 days with charts
     weekly_summary: bool = False  # Sunday night: week summary + next week's targets
@@ -66,7 +71,7 @@ class Remind:
 @dataclass(frozen=True)
 class Skip:
     slot: Slot
-    reason: Literal["dnd", "missed", "all_logged"]
+    reason: Literal["dnd", "missed", "all_logged", "budget"]
 
 
 Action = SendSlot | Remind | Skip
@@ -89,9 +94,11 @@ def decide(
     dnd_end: time | None,
     facts: DayFacts,
     records: dict[str, SlotRecord],
+    daily_reminders: int = DEFAULT_DAILY_REMINDERS,
 ) -> Action | None:
     """The single thing to do right now, or None. `now` is the user's local time."""
     quiet = in_dnd(now.time(), dnd_start, dnd_end)
+    budget_left = daily_reminders - reminders_used(records)
     # By clock time, not by name: someone may set "morning" later than "midday".
     ordered = sorted(SLOT_ORDER, key=lambda slot: slots[slot])
     for slot in ordered:
@@ -108,10 +115,24 @@ def decide(
             return None  # never send during do-not-disturb
         if now - slot_moment > LATE_WINDOW:
             return Skip(slot, "missed")
-        return _slot_message(slot, now, facts)
-    if quiet:
+        action = _slot_message(slot, now, facts)
+        if isinstance(action, SendSlot) and slot != "night" and budget_left <= 0:
+            return Skip(slot, "budget")
+        return action
+    if quiet or budget_left <= 0:
         return None
     return _reminder(now, slots, ordered, records, facts)
+
+
+def reminders_used(records: dict[str, SlotRecord]) -> int:
+    """Check-in messages already sent today: day slots that went out, plus reminders."""
+    sent_slots = sum(
+        1
+        for slot, record in records.items()
+        if slot != "night" and record.status != "skipped" and record.sent_at is not None
+    )
+    reminders = sum(1 for record in records.values() if record.reminded_at is not None)
+    return sent_slots + reminders
 
 
 def still_open(question: str, facts: DayFacts) -> bool:
@@ -120,8 +141,6 @@ def still_open(question: str, facts: DayFacts) -> bool:
         return not facts.sleep_logged
     if question == "weight":
         return not facts.weighed_in
-    if question == "confirm_meal":
-        return facts.unconfirmed_meal is not None
     if question == "meal_missing":
         return not ({"breakfast", "lunch"} & set(facts.meal_types))
     if question == "water":
@@ -148,8 +167,6 @@ def _slot_message(slot: Slot, now: datetime, facts: DayFacts) -> Action:
             question = "weight"
         return SendSlot(slot, question, coach_task="morning", weekly_report=weekday == 0)
     if slot == "midday":
-        if still_open("confirm_meal", facts):
-            return SendSlot(slot, "confirm_meal", meal=facts.unconfirmed_meal)
         if still_open("meal_missing", facts):
             return SendSlot(slot, "meal_missing", meal="lunch")
         if still_open("water", facts):

@@ -18,6 +18,7 @@ from app.core.scheduler import (
     SlotRecord,
     decide,
     in_dnd,
+    reminders_used,
 )
 from app.services import charts
 from app.services.units import format_weight, length_to_cm, mass_to_kg, volume_to_ml
@@ -35,7 +36,6 @@ NOTHING_LOGGED = DayFacts(
     sleep_logged=False,
     weighed_in=False,
     meal_types=(),
-    unconfirmed_meal=None,
     water_ml=0,
     water_target_ml=2600,
     steps_known=False,
@@ -48,7 +48,10 @@ def at(hour: int, minute: int = 0, day: int = 8) -> datetime:  # 2026-12-08 is a
 
 
 def run(
-    now: datetime, facts: DayFacts = NOTHING_LOGGED, records: dict[str, SlotRecord] | None = None
+    now: datetime,
+    facts: DayFacts = NOTHING_LOGGED,
+    records: dict[str, SlotRecord] | None = None,
+    daily_reminders: int = 6,  # high, so tests of other rules aren't cut by the budget
 ) -> Action | None:
     return decide(
         now=now,
@@ -57,6 +60,7 @@ def run(
         dnd_end=time(6, 30),
         facts=facts,
         records=records or {},
+        daily_reminders=daily_reminders,
     )
 
 
@@ -116,10 +120,34 @@ def test_monday_morning_and_sunday_night_add_the_reports() -> None:
     assert isinstance(sunday, SendSlot) and sunday.weekly_summary
 
 
-def test_midday_confirms_a_logged_meal_instead_of_asking() -> None:
+def test_midday_never_asks_to_confirm_a_logged_meal() -> None:
+    # Meals are saved without a confirmation step (D-036): a logged lunch moves on to water.
     morning_done = {"morning": SlotRecord("answered", "sleep", at(8), None)}
-    facts = replace(NOTHING_LOGGED, meal_types=("lunch",), unconfirmed_meal="lunch")
-    assert run(at(12, 30), facts, morning_done) == SendSlot("midday", "confirm_meal", meal="lunch")
+    facts = replace(NOTHING_LOGGED, meal_types=("lunch",))
+    assert run(at(12, 30), facts, morning_done) == SendSlot("midday", "water")
+
+
+def test_the_daily_budget_counts_check_ins_and_reminders() -> None:
+    sent = {
+        "morning": SlotRecord("sent", "sleep", at(8), at(9, 30)),  # check-in + its reminder
+        "midday": SlotRecord("sent", "water", at(12, 30), None),
+    }
+    assert reminders_used(sent) == 3
+    # Budget 3 is used up: no afternoon check-in, no midday reminder...
+    assert run(at(16, 30), records=sent, daily_reminders=3) == Skip("afternoon", "budget")
+    skipped = {**sent, "afternoon": SlotRecord("skipped", "budget", None, None)}
+    assert run(at(14, 30), records=sent, daily_reminders=3) is None
+    # ...but the night wrap-up still goes out.
+    night = run(at(21, 0), records=skipped, daily_reminders=3)
+    assert isinstance(night, SendSlot) and night.slot == "night"
+
+
+def test_a_reminder_needs_room_in_the_budget_and_skips_do_not_count() -> None:
+    sent = {"morning": SlotRecord("sent", "sleep", at(8), None)}
+    assert run(at(9, 30), records=sent, daily_reminders=2) == Remind("morning", "sleep")
+    assert run(at(9, 30), records=sent, daily_reminders=1) is None
+    skipped = {**sent, "midday": SlotRecord("skipped", "all_logged", None, None)}
+    assert reminders_used(skipped) == 1
 
 
 def test_a_fully_logged_slot_is_skipped_with_a_reason() -> None:

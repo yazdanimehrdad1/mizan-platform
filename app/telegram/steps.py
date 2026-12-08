@@ -288,6 +288,19 @@ REPLIES = Step(
     ),
     _REPLIES,
 )
+_REMINDER_COUNTS = tuple(Choice(f"button.score_{count}", str(count)) for count in (1, 2, 3, 4, 5))
+REMINDERS = Step(
+    "reminders",
+    "settings.reminders",
+    _choice_parser(
+        _REMINDER_COUNTS,
+        lambda value: Outcome(
+            profile_changes=ProfileUpdate.model_validate({"daily_reminders": int(value)})
+        ),
+    ),
+    _REMINDER_COUNTS,
+    choices_per_row=5,
+)
 
 ONBOARDING: tuple[Step, ...] = (
     LANGUAGE,
@@ -366,6 +379,7 @@ SETTINGS: dict[str, Step] = {
     "units": UNITS,
     "timezone": TIMEZONE,
     "replies": REPLIES,
+    "reminders": REMINDERS,
     **{step.name: step for step in ONBOARDING if step.name in PROFILE_FIELDS},
     **{
         f"slot_{slot}": Step(
@@ -386,6 +400,7 @@ SETTINGS_MENU = (
     Choice("button.times", "times"),
     Choice("button.profile", "profile"),
     Choice("button.replies", "replies"),
+    Choice("button.reminders", "reminders"),
     _DONE,
 )
 SLOT_MENU = (*(Choice(f"button.{slot}", slot) for slot in SLOTS), _DONE)

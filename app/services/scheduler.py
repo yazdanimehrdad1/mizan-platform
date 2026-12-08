@@ -36,8 +36,8 @@ from app.services.reports import Reports
 from app.services.speech import Synthesizer
 from app.services.units import format_volume
 from app.telegram.conversation import checkin_question
-from app.telegram.intake import enforce_word_limit, word_limit_check
-from app.telegram.replies import Attachment, Button, Reply
+from app.telegram.intake import EDIT_PREFIX, enforce_word_limit, word_limit_check
+from app.telegram.replies import Attachment, Reply
 from app.telegram.strings import StringCatalog, Strings
 
 log = get_logger(__name__)
@@ -129,6 +129,7 @@ class Scheduler:
             dnd_end=profile.dnd_end,
             facts=facts,
             records=records,
+            daily_reminders=profile.daily_reminders,
         )
         if action is None:
             return "none"
@@ -188,9 +189,10 @@ class Scheduler:
             replies.append(await self._question(user, strings, action.question, local, action.meal))
             # Only claim the next answer if the bot isn't already waiting for something
             # else (a clarifying question, a settings answer, a delete confirmation).
+            # An unanswered ✏️ Edit is dropped here, so it can't linger into a new day.
             pending = user.pending_step
             if action.question in PENDING_QUESTIONS and (
-                pending is None or pending.startswith("chk.")
+                pending is None or pending.startswith(("chk.", EDIT_PREFIX))
             ):
                 await users_repo.update_user(
                     self._db, user.id, _NO_CHANGES, pending_step=f"chk.{action.question}"
@@ -212,14 +214,11 @@ class Scheduler:
     async def _facts(self, user: User, local: datetime) -> core.DayFacts:
         today = local.date()
         summary = (await logs_repo.day_summaries(self._db, user.id, today, today, user.timezone))[0]
-        meals = await logs_repo.meals_on_day(self._db, user.id, today, user.timezone)
-        unconfirmed = [meal for meal in meals if not meal.confirmed]
         targets = await coaching.current_targets(self._db, user, today)
         return core.DayFacts(
             sleep_logged=summary.sleep_hours is not None or summary.sleep_quality is not None,
             weighed_in=summary.weight_kg is not None,
             meal_types=tuple(summary.meal_types),
-            unconfirmed_meal=unconfirmed[-1].meal_type if unconfirmed else None,
             water_ml=summary.water_ml,
             water_target_ml=float(targets.water_ml) if targets else None,
             steps_known=summary.steps is not None,
@@ -237,21 +236,6 @@ class Scheduler:
         """The one-sentence check-in question (with buttons where they help)."""
         if question in PENDING_QUESTIONS:
             return checkin_question(strings, question)
-        if question == "confirm_meal":
-            meals = await logs_repo.meals_on_day(self._db, user.id, local.date(), user.timezone)
-            unconfirmed = [item for item in meals if not item.confirmed]
-            if unconfirmed:
-                latest = unconfirmed[-1]
-                return Reply(
-                    strings.text("chk.confirm_meal", meal=strings.text(f"log.{latest.meal_type}")),
-                    [
-                        [
-                            Button(strings.text("button.ok"), f"log.ok|{latest.id}"),
-                            Button(strings.text("button.remove"), f"log.del|{latest.id}"),
-                        ]
-                    ],
-                )
-            question = "meal_missing"  # raced: confirmed meanwhile (core re-checks reminders)
         if question == "meal_missing":
             return Reply(
                 strings.text("chk.meal_missing", meal=strings.text(f"log.{meal or 'lunch'}"))

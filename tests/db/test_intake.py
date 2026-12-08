@@ -129,10 +129,13 @@ async def test_a_text_meal_is_logged_in_one_line_with_usda_numbers(
     # USDA: 149 kcal/100 g x 100 g -> 150 (rounded to 5); range recentred on it.
     assert line.startswith("Logged breakfast: ~150 kcal")
     assert "\n" not in line  # a log confirmation is ONE line
-    assert [button.data.split("|")[0] for button in replies[0].buttons[0]] == ["log.ok", "log.del"]
+    assert [button.data.split("|")[0] for button in replies[0].buttons[0]] == [
+        "log.edit",
+        "log.del",
+    ]
     user_id = await owner_id(database)
     meals = await logs_repo.meals_on_day(database, user_id, NOW.date(), "America/Los_Angeles")
-    assert len(meals) == 1 and not meals[0].confirmed
+    assert len(meals) == 1 and meals[0].confirmed  # saved straight away (D-036)
     assert meals[0].items[0].usda_fdc_id == 171768
     assert round(meals[0].kcal_total) == 149
     # Both LLM calls were paid for and logged (messages are stamped with the DB clock).
@@ -153,18 +156,39 @@ async def test_an_implausible_usda_match_is_ignored(
     assert replies[0].text.startswith("Logged breakfast: ~180 kcal")  # the AI's own estimate
 
 
-async def test_confirm_remove_and_save_usual_buttons(
-    conversation: Conversation, database: Database, llm: FakeLlm
+async def test_edit_remove_and_save_usual_buttons(
+    conversation: Conversation, database: Database, llm: FakeLlm, transcriber: FakeTranscriber
 ) -> None:
     await complete_onboarding(conversation)
     llm.answer("route", food_route())
     llm.answer("food_from_text", eggs_draft())
     logged = await say(conversation, "two scrambled eggs")
 
-    assert (await tap(conversation, logged, "✓ Correct"))[0].text == "Confirmed ✓"
+    # ✏️ Edit, then a voice note with the fix: that meal is re-estimated in place.
+    assert (await tap(conversation, logged, "✏️ Edit"))[0].text.startswith("What should I change?")
+    half = FoodItem.model_validate(
+        EGGS.model_dump()
+        | {"grams": 50, "kcal_low": 75, "kcal_mid": 90, "kcal_high": 105}
+        | {"protein_g": 6, "carbs_g": 0.5, "fat_g": 7}
+    )
+    llm.answer("food_correction", eggs_draft(items=[half], needs_confirmation=False))
+    transcriber.text = "it was only one egg"
+    fixed = await conversation.handle(Incoming(telegram_id=OWNER_ID, voice=b"ogg", voice_seconds=3))
+    assert fixed[0].text.startswith("Fixed: ~75 kcal")  # USDA 149 kcal/100 g x 50 g
+    user_id = await owner_id(database)
+    meals = await logs_repo.meals_on_day(database, user_id, NOW.date(), "America/Los_Angeles")
+    assert len(meals) == 1 and abs(meals[0].kcal_total - 74.5) < 0.01
+    assert llm.tasks().count("route") == 1  # the fix was not routed as a new log
+    user = await users_repo.find_user(database, OWNER_ID)
+    assert user is not None and user.pending_step is None
 
     second = await say(conversation, "two scrambled eggs")
     assert (await tap(conversation, second, "✗ Remove"))[0].text == "Removed."
+    # ✏️ Edit on the removed meal: told so, and the next message is NOT swallowed.
+    gone = await tap(conversation, second, "✏️ Edit")
+    assert gone[0].text == "That meal isn't there anymore."
+    user = await users_repo.find_user(database, OWNER_ID)
+    assert user is not None and user.pending_step is None
     user_id = await owner_id(database)
     meals = await logs_repo.meals_on_day(database, user_id, NOW.date(), "America/Los_Angeles")
     assert len(meals) == 1

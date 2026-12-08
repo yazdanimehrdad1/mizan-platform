@@ -6,7 +6,6 @@ from datetime import datetime, timedelta
 from app.agents.runner import AgentRunner
 from app.contracts.logging import FoodLogDraft, RouteDecision
 from app.contracts.user import UserUpdate
-from app.db import coaching as coaching_repo
 from app.db import logs as logs_repo
 from app.db import users as users_repo
 from app.db.database import Database
@@ -36,40 +35,58 @@ def conversation_with(
     return Conversation(database, SETTINGS, StringCatalog.load(), clock=clock, services=services)
 
 
-async def test_tapping_ok_on_a_meal_stops_the_midday_reminder(database: Database) -> None:
+async def test_edit_tapped_during_a_check_in_fixes_the_meal_not_the_answer(
+    database: Database,
+) -> None:
+    """✏️ Edit while the morning sleep question waits: the next message edits the meal."""
     llm = FakeLlm()
     llm.answer("morning", coach(30))
     llm.answer("route", RouteDecision(intent="food", confidence=0.9, needs_photo_analysis=False))
     llm.answer(
         "food_from_text",
         FoodLogDraft.model_validate(
-            {"meal_type": "lunch", "items": [EGGS], "needs_confirmation": True}
+            {"meal_type": "breakfast", "items": [EGGS], "needs_confirmation": False}
         ),
     )
-    now = [NOW]  # 08:00 Los Angeles, Monday
-    conversation = conversation_with(database, llm, lambda: now[0])
+    conversation = conversation_with(database, llm, lambda: NOW)
+    await complete_onboarding(conversation)
+    logged = await say(conversation, "two eggs")
+    scheduler = build_scheduler(database, llm, SETTINGS, TimedSender())
+    await scheduler.tick(NOW + timedelta(minutes=1))  # morning: "How did you sleep?"
+    user = await users_repo.find_user(database, OWNER_ID)
+    assert user is not None and user.pending_step == "chk.sleep"
+
+    edit_button = logged[0].buttons[0][0].data
+    assert edit_button.startswith("log.edit|")
+    await conversation.handle(Incoming(telegram_id=OWNER_ID, button=edit_button))
+    llm.answer(
+        "food_correction",
+        FoodLogDraft.model_validate(
+            {"meal_type": "breakfast", "items": [EGGS], "needs_confirmation": False}
+        ),
+    )
+    replies = await say(conversation, "3")  # "3 eggs", not a sleep score of 3
+
+    assert replies[0].text.startswith("Fixed:")
+    day = await logs_repo.day_summaries(database, user.id, NOW.date(), NOW.date(), user.timezone)
+    assert day[0].sleep_quality is None
+
+
+async def test_an_unanswered_edit_gives_way_to_the_next_check_in(database: Database) -> None:
+    llm = FakeLlm()
+    llm.answer("morning", coach(30))
+    conversation = conversation_with(database, llm, lambda: NOW)
     await complete_onboarding(conversation)
     user = await users_repo.find_user(database, OWNER_ID)
     assert user is not None
-    await coaching_repo.record_slot(
-        database, user.id, day=NOW.date(), slot="morning", status="answered"
-    )
-    now[0] = NOW + timedelta(hours=3)  # 11:00: lunch logged, not confirmed yet
-    logged = await say(conversation, "two eggs")
-    sender = TimedSender()
-    scheduler = build_scheduler(database, llm, SETTINGS, sender)
-    midday = NOW + timedelta(hours=4, minutes=31)
-    await scheduler.tick(midday)
-    assert "correct?" in sender.sent[-1][2][0].text
+    stale_edit = "log.edit|00000000-0000-0000-0000-000000000001"
+    await users_repo.update_user(database, user.id, UserUpdate(), pending_step=stale_edit)
 
-    ok_button = logged[0].buttons[0][0].data  # the user taps the check mark
-    await conversation.handle(Incoming(telegram_id=OWNER_ID, button=ok_button))
-    sender.sent.clear()
-    for minutes in range(0, 180, 10):
-        await scheduler.tick(midday + timedelta(minutes=minutes))
+    scheduler = build_scheduler(database, llm, SETTINGS, TimedSender())
+    await scheduler.tick(NOW + timedelta(minutes=1))  # morning slot asks about sleep
 
-    # Today: "Reminder: What did you have for lunch? A photo is enough."
-    assert [reply.text for _at, _to, replies in sender.sent for reply in replies] == []
+    after = await users_repo.find_user(database, OWNER_ID)
+    assert after is not None and after.pending_step == "chk.sleep"
 
 
 async def test_a_check_in_does_not_drop_a_pending_clarifying_question(

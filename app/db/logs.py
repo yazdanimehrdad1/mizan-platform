@@ -243,7 +243,7 @@ async def get_meal(db: Database, user_id: UUID, meal_id: UUID) -> StoredMeal | N
 
 
 async def last_meal_since(db: Database, user_id: UUID, since: datetime) -> StoredMeal | None:
-    """The most recent meal logged at or after `since` (for "confirm" / "correct")."""
+    """The most recent meal logged at or after `since` (for "actually it was half")."""
     async with db.user_scope(user_id) as scope:
         return await _load_meal(
             scope, "where created_at >= $1 order by created_at desc limit 1", since
@@ -290,11 +290,6 @@ def _item(row: Row) -> MealItemRecord:
         raw_input=str(row["raw_input"] or ""),
         source="usda" if row["source"] == "usda" else "ai_estimate",
     )
-
-
-async def confirm_meal(db: Database, user_id: UUID, meal_id: UUID) -> bool:
-    async with db.user_scope(user_id) as scope:
-        return await scope.execute("update meals set confirmed = true where id = $1", meal_id) > 0
 
 
 async def delete_meal(db: Database, user_id: UUID, meal_id: UUID) -> bool:
@@ -639,7 +634,6 @@ class DaySummary:
     fiber_g: float
     meal_count: int
     meal_types: list[str]
-    unconfirmed_meals: int
     late_meal: bool  # a meal at or after 21:00 local
     water_ml: float
     steps: int | None
@@ -664,7 +658,7 @@ select
   coalesce(i.kcal_high, 0) as kcal_high, coalesce(m.protein, 0) as protein,
   coalesce(m.carbs, 0) as carbs, coalesce(m.fat, 0) as fat, coalesce(m.fiber, 0) as fiber,
   coalesce(m.meal_count, 0) as meal_count, coalesce(m.meal_types, '{}') as meal_types,
-  coalesce(m.unconfirmed, 0) as unconfirmed, coalesce(m.late, false) as late,
+  coalesce(m.late, false) as late,
   coalesce(w.ml, 0) as water_ml,
   a.steps, a.active_minutes, a.vigorous_minutes,
   s.hours as sleep_hours, s.quality_1_5 as sleep_quality,
@@ -676,7 +670,6 @@ left join lateral (
   select sum(kcal_total) as kcal, sum(protein_g) as protein, sum(carbs_g) as carbs,
          sum(fat_g) as fat, sum(fiber_g) as fiber, count(*) as meal_count,
          array_agg(meal_type order by eaten_at) as meal_types,
-         count(*) filter (where not confirmed) as unconfirmed,
          bool_or(extract(hour from eaten_at at time zone $3) >= 21) as late
   from meals where (eaten_at at time zone $3)::date = d.day
 ) m on true
@@ -732,7 +725,6 @@ async def day_summaries(
             fiber_g=_float0(row["fiber"]),
             meal_count=_int0(row["meal_count"]),
             meal_types=_strings(row["meal_types"]),
-            unconfirmed_meals=_int0(row["unconfirmed"]),
             late_meal=bool(row["late"]),
             water_ml=_float0(row["water_ml"]),
             steps=_int_or_none(row["steps"]),

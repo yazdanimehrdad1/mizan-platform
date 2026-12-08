@@ -153,8 +153,8 @@ async def test_a_simulated_week_keeps_the_scheduler_promises(
         local = moment.astimezone(LOCAL)
         assert not in_dnd(local.time(), BEDTIME, WAKE), f"sent during DND at {local}"
         per_day[local.date()] = per_day.get(local.date(), 0) + 1
-    # 4 slots + at most one reminder per slot with a question (MASTER_PROMPT §7).
-    assert max(per_day.values()) <= 7
+    # The default budget: 3 check-ins or reminders a day, plus the night wrap-up (D-035).
+    assert max(per_day.values()) <= 4
 
     texts = [reply.text for _moment, _telegram_id, replies in sends for reply in replies]
     # Every morning asks about sleep; every night sends the wrap-up table.
