@@ -1,7 +1,9 @@
 """LLM output contracts (MASTER_PROMPT §4): strict shapes, sane bounds, prompts in sync."""
 
+from typing import cast
+
 import pytest
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from app.contracts.coach import CoachMessage, WeeklyAnalysis
 from app.contracts.logging import (
@@ -96,3 +98,49 @@ def test_every_task_has_its_prompt_and_module() -> None:
         pair = library.for_task(task)
         assert pair.task_system.strip(), task
         assert pair.cached_system.strip(), task
+
+
+# --- Structured-output schema limits (D-038) -----------------------------------------------
+
+# Anthropic docs, "Schema complexity limits": per request, at most 24 optional
+# parameters and 16 parameters with union types (anyOf or a type list such as
+# ["string", "null"]). Over that the API answers 400 "Schema is too complex".
+MAX_OPTIONAL_FIELDS = 24
+MAX_UNION_FIELDS = 16
+
+
+def _schema_counts(schema: dict[str, object]) -> tuple[int, int]:
+    """(optional fields, union-typed fields) across the schema and its $defs."""
+    objects: list[dict[str, object]] = [schema]
+    definitions = schema.get("$defs")
+    if isinstance(definitions, dict):
+        objects += [
+            cast(dict[str, object], value)
+            for value in cast(dict[str, object], definitions).values()
+            if isinstance(value, dict)
+        ]
+    optional = unions = 0
+    for item in objects:
+        properties = item.get("properties")
+        if not isinstance(properties, dict):
+            continue
+        required = item.get("required")
+        required_names: set[str] = (
+            set(cast(list[str], required)) if isinstance(required, list) else set()
+        )
+        for name, field in cast(dict[str, object], properties).items():
+            optional += name not in required_names
+            if isinstance(field, dict):
+                field_schema = cast(dict[str, object], field)
+                unions += "anyOf" in field_schema or isinstance(field_schema.get("type"), list)
+    return optional, unions
+
+
+@pytest.mark.parametrize(
+    "contract",
+    [RouteDecision, FoodLogDraft, ActivityLogDraft, ProfileDraft, CoachMessage, WeeklyAnalysis],
+)
+def test_llm_contracts_fit_the_structured_output_limits(contract: type[BaseModel]) -> None:
+    optional, unions = _schema_counts(TypeAdapter(contract).json_schema())
+    assert optional <= MAX_OPTIONAL_FIELDS
+    assert unions <= MAX_UNION_FIELDS

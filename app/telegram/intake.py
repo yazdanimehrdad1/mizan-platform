@@ -616,7 +616,7 @@ class Intake:
             if draft.sleep_quality_1_5 is not None:
                 parts.append(strings.text("log.sleep_quality", quality=draft.sleep_quality_1_5))
 
-        moods = (draft.mood_1_5, draft.stress_1_5, draft.hunger_1_5, draft.cravings)
+        moods = (draft.mood_1_5, draft.stress_1_5, draft.hunger_1_5, draft.cravings or None)
         if any(value is not None for value in moods):
             await logs_repo.add_checkin(
                 self._db,
@@ -625,7 +625,7 @@ class Intake:
                 mood=draft.mood_1_5,
                 stress=draft.stress_1_5,
                 hunger=draft.hunger_1_5,
-                cravings=draft.cravings,
+                cravings=draft.cravings or None,
                 raw_input=raw,
                 source=source,
             )
@@ -671,7 +671,7 @@ class Intake:
                 workout_type=workout.type,
                 duration_min=workout.duration_min,
                 intensity=workout.intensity,
-                notes=workout.notes,
+                notes=workout.notes or None,
                 sets=sets,
                 raw_input=raw,
                 source=source,
@@ -695,7 +695,7 @@ class Intake:
                     source=source,
                 )
 
-        supplements = [SupplementRecord(item.name, item.dose) for item in draft.supplements]
+        supplements = [SupplementRecord(item.name, item.dose or None) for item in draft.supplements]
         if draft.usual_supplements and not supplements:
             supplements = await logs_repo.last_supplements(self._db, user.id)
             if not supplements:

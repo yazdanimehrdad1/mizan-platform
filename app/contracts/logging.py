@@ -8,17 +8,31 @@ Changing a field here means updating the prompt that asks for it
 (prompts/tasks/*.md) and tests/contract/test_logging_contracts.py.
 """
 
-from typing import Literal
+from typing import Any, Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.contracts.user import ActivityLevel, Sex
 
 
+def _every_field_required(schema: dict[str, Any]) -> None:
+    """In the schema sent to the model, list every field as required (D-038).
+
+    Structured outputs allow at most 24 optional and 16 nullable fields per request
+    (Anthropic docs, "Schema complexity limits"); over that the API answers 400
+    "Schema is too complex". Fields that may be empty stay nullable or have an empty
+    default, so the model just writes null / [] / "" for them. Python defaults are
+    unchanged, so code and tests can still leave them out.
+    """
+    properties = schema.get("properties")
+    if isinstance(properties, dict):
+        schema["required"] = list(cast(dict[str, object], properties))
+
+
 class Contract(BaseModel):
     """Base for LLM outputs: unknown keys are an error, so a typo can't slip through."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", json_schema_extra=_every_field_required)
 
 
 # --- Router ------------------------------------------------------------------------
@@ -119,12 +133,14 @@ class Workout(Contract):
     exercises: list[ExerciseEntry] = Field(default_factory=list[ExerciseEntry], max_length=20)
     duration_min: float | None = Field(default=None, gt=0, le=600)
     intensity: Literal["light", "moderate", "vigorous"] | None = None
-    notes: str | None = Field(default=None, max_length=200)
+    # Plain strings ("" = none) instead of nullable: keeps the nullable count under
+    # the structured-output limit (D-038).
+    notes: str = Field(default="", max_length=200)
 
 
 class Supplement(Contract):
     name: str = Field(min_length=1, max_length=80)
-    dose: str | None = Field(default=None, max_length=40)
+    dose: str = Field(default="", max_length=40)  # "" = not said
 
 
 DayTag = Literal["high_salt", "alcohol", "period", "travel", "sick"]
@@ -140,7 +156,7 @@ class ActivityLogDraft(Contract):
     mood_1_5: int | None = Field(default=None, ge=1, le=5)
     stress_1_5: int | None = Field(default=None, ge=1, le=5)
     hunger_1_5: int | None = Field(default=None, ge=1, le=5)
-    cravings: str | None = Field(default=None, max_length=120)
+    cravings: str = Field(default="", max_length=120)  # "" = none mentioned
     steps: int | None = Field(default=None, ge=0, le=150_000)
     workouts: list[Workout] = Field(default_factory=list[Workout], max_length=5)
     supplements: list[Supplement] = Field(default_factory=list[Supplement], max_length=10)

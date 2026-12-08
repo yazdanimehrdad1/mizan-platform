@@ -12,10 +12,10 @@ Return only the `ActivityLogDraft` JSON. Include only what was said; everything 
 - `water`: list of `{value, unit}`; units ml, l, fl_oz, cup, glass, bottle, exactly as the user said.
 - `weight`: `{value, unit}` with kg, g, lb, oz, st. `waist`: cm, in, m. `body_fat_pct` as a percent.
 - `sleep_hours`, `sleep_quality_1_5`, `mood_1_5`, `stress_1_5`, `hunger_1_5`: 1 = very low/bad, 5 = very high/good (for stress and hunger 5 = very high).
-- `cravings`: short phrase in English.
+- `cravings`: short phrase in English, or "" if none.
 - `steps`: integer.
-- `workouts`: type strength or cardio, `exercises` for strength lines (`exercise` lower-case English, `sets`, `reps`, `load` as `{value, unit}` or null for body weight), `duration_min`, `intensity`, short `notes`.
-- `supplements`: `{name, dose}`; `usual_supplements` true for "my usual ones"/"as always" (leave `supplements` empty then).
+- `workouts`: type strength or cardio, `exercises` for strength lines (`exercise` lower-case English, `sets`, `reps`, `load` as `{value, unit}` or null for body weight), `duration_min`, `intensity`, short `notes` ("" if none).
+- `supplements`: `{name, dose}` (dose "" if not said); `usual_supplements` true for "my usual ones"/"as always" (leave `supplements` empty then).
 - `day_tags`: only from high_salt, alcohol, period, travel, sick.
 - `clarifying_question`: only if nothing can be extracted; one short sentence in `language`.
 Never convert units. Never invent values.
@@ -27,14 +27,14 @@ JSON only.
 Message: "Squats 3x10 at 135 lb"
 Output:
 ```json
-{"water":[],"weight":null,"waist":null,"body_fat_pct":null,"sleep_hours":null,"sleep_quality_1_5":null,"mood_1_5":null,"stress_1_5":null,"hunger_1_5":null,"cravings":null,"steps":null,"workouts":[{"type":"strength","exercises":[{"exercise":"squat","sets":3,"reps":10,"load":{"value":135,"unit":"lb"}}],"duration_min":null,"intensity":null,"notes":null}],"supplements":[],"usual_supplements":false,"day_tags":[],"clarifying_question":null}
+{"water":[],"weight":null,"waist":null,"body_fat_pct":null,"sleep_hours":null,"sleep_quality_1_5":null,"mood_1_5":null,"stress_1_5":null,"hunger_1_5":null,"cravings":"","steps":null,"workouts":[{"type":"strength","exercises":[{"exercise":"squat","sets":3,"reps":10,"load":{"value":135,"unit":"lb"}}],"duration_min":null,"intensity":null,"notes":""}],"supplements":[],"usual_supplements":false,"day_tags":[],"clarifying_question":null}
 ```
 
 ## Good example 2
 Message: "slept badly, like 2. had one glass of water, took my usual ones"
 Output:
 ```json
-{"water":[{"value":1,"unit":"glass"}],"weight":null,"waist":null,"body_fat_pct":null,"sleep_hours":null,"sleep_quality_1_5":2,"mood_1_5":null,"stress_1_5":null,"hunger_1_5":null,"cravings":null,"steps":null,"workouts":[],"supplements":[],"usual_supplements":true,"day_tags":[],"clarifying_question":null}
+{"water":[{"value":1,"unit":"glass"}],"weight":null,"waist":null,"body_fat_pct":null,"sleep_hours":null,"sleep_quality_1_5":2,"mood_1_5":null,"stress_1_5":null,"hunger_1_5":null,"cravings":"","steps":null,"workouts":[],"supplements":[],"usual_supplements":true,"day_tags":[],"clarifying_question":null}
 ```
 
 ## Good example 3 (Persian)
