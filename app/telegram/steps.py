@@ -15,6 +15,7 @@ from functools import cache
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError, available_timezones
 
 from app.contracts.user import DisplayUnits, ProfileUpdate, Slot, UserUpdate
+from app.services.dates import parse_birth_date
 from app.services.units import normalize, parse_clock_time, parse_height_cm, parse_weight_kg
 
 MAX_FREE_TEXT = 500
@@ -133,10 +134,10 @@ def _parse_age(answer: str, context: StepContext) -> Outcome | Invalid:
         # Approximate birth date from age: same day and month, `age` years ago.
         birth_date = _years_before(today, age)
     else:
-        try:
-            birth_date = date.fromisoformat(cleaned)
-        except ValueError:
+        parsed = parse_birth_date(answer, month_first=context.display_units == "us")
+        if parsed is None:
             return Invalid("onb.error.age")
+        birth_date = parsed
         age = (
             today.year
             - birth_date.year

@@ -18,10 +18,10 @@ closes them too, so the message is handled normally.
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import datetime, time
+from datetime import date, datetime, time
 
 from app.config import Settings
-from app.contracts.user import Profile, User, UserUpdate
+from app.contracts.user import Language, Profile, User, UserUpdate
 from app.db import users as users_repo
 from app.db.database import Database
 from app.log import get_logger
@@ -246,6 +246,9 @@ class Conversation:
         summary = strings.text(
             "onb.done",
             name=user.name or "",
+            birth=_format_birth_date(profile.birth_date, user.language)
+            if profile.birth_date
+            else "?",
             height=format_height(profile.height_cm, units) if profile.height_cm else "?",
             weight=format_weight(weight_kg, units) if weight_kg else "?",
             goal=format_weight(profile.goal_weight_kg, units) if profile.goal_weight_kg else "?",
@@ -304,6 +307,30 @@ def _rows(
         for choice in choices
     ]
     return [buttons[start : start + per_row] for start in range(0, len(buttons), per_row)]
+
+
+_PERSIAN_MONTH_NAMES = (
+    "ژانویه",
+    "فوریه",
+    "مارس",
+    "آوریل",
+    "مه",
+    "ژوئن",
+    "ژوئیه",
+    "اوت",
+    "سپتامبر",
+    "اکتبر",
+    "نوامبر",
+    "دسامبر",
+)
+
+
+def _format_birth_date(birth_date: date, language: Language) -> str:
+    """ "Feb 3, 1991" in English; "3 فوریه 1991" in Persian. The month is spelled
+    out so a day/month mix-up (02-03 vs 03-02) is obvious in the summary."""
+    if language == "en":
+        return f"{birth_date:%b} {birth_date.day}, {birth_date.year}"
+    return f"{birth_date.day} {_PERSIAN_MONTH_NAMES[birth_date.month - 1]} {birth_date.year}"
 
 
 def _slot_times(profile: Profile, *, twelve_hour: bool) -> dict[str, str]:

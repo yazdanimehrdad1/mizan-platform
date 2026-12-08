@@ -112,7 +112,15 @@ async def test_owner_onboarding_saves_a_correct_profile(
 
     assert len(replies) == 1  # no doctor note without conditions/medications
     summary = replies[0].text
-    for expected in ("Sam", "5'7\"", "165 lb", "145 lb", "8:00 am", "America/Los_Angeles"):
+    for expected in (
+        "Sam",
+        "Dec 7, 1991",
+        "5'7\"",
+        "165 lb",
+        "145 lb",
+        "8:00 am",
+        "America/Los_Angeles",
+    ):
         assert expected in summary
 
 
