@@ -18,6 +18,7 @@ from tests.conftest import DatabaseUrlsForTests
 
 # Every table from MASTER_PROMPT §3.
 EXPECTED_TABLES = {
+    "health_tokens",
     "users",
     "profiles",
     "targets",

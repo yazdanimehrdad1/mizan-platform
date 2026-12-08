@@ -14,3 +14,9 @@ make bot       # runs the Telegram bot on your computer
 ```
 
 Configuration: copy `env.example` to `.env` and fill it in. `.env` is never committed.
+
+More guides:
+
+- [docs/DEPLOY.md](docs/DEPLOY.md): deploying to Railway (`make deploy`).
+- [docs/APPLE_HEALTH_SETUP.md](docs/APPLE_HEALTH_SETUP.md): the free iOS Shortcut that sends steps, sleep and weight.
+- `make eval` runs the golden-message evals against the real models. It costs money and doesn't run in CI.

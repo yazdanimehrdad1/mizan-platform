@@ -76,3 +76,4 @@ class ProfileUpdate(BaseModel):
     slot_midday: time | None = None
     slot_afternoon: time | None = None
     slot_night: time | None = None
+    message_mode: MessageMode | None = None

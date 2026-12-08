@@ -14,8 +14,16 @@ class ConfigError(MizanError):
 
 
 class ContractValidationError(MizanError):
-    """An LLM response did not match its pydantic contract (after the retry)."""
+    """An LLM response did not match its pydantic contract."""
 
 
 class DatabaseError(MizanError):
     """The database did something unexpected (e.g. returned no id after an insert)."""
+
+
+class ExternalServiceError(MizanError):
+    """A call to an outside API (Anthropic, OpenAI, USDA, Supabase Storage) failed."""
+
+
+class LlmError(ExternalServiceError):
+    """The Anthropic API call itself failed (network, rate limit after retries, 5xx)."""

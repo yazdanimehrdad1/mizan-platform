@@ -149,4 +149,58 @@ def format_height(height_cm: float, display_units: DisplayUnits) -> str:
 def format_weight(weight_kg: float, display_units: DisplayUnits) -> str:
     if display_units == "metric":
         return f"{weight_kg:.1f} kg"
-    return f"{weight_kg / KG_PER_LB:.0f} lb"
+    # One decimal so a half-pound weigh-in or a small trend change shows; "165.0" -> "165".
+    pounds = f"{weight_kg / KG_PER_LB:.1f}".removesuffix(".0")
+    return f"{pounds} lb"
+
+
+# --- Amounts reported by the Activity Logger (value + the unit the user used) -------
+# The LLM never converts; it reports e.g. {value: 2, unit: "glass"} and code does this.
+ML_PER_VOLUME_UNIT: dict[str, float] = {
+    "ml": 1.0,
+    "l": 1000.0,
+    "fl_oz": 29.5735,  # US fluid ounce
+    "cup": 240.0,  # US cup (nutrition labelling)
+    "glass": 250.0,  # a typical drinking glass (assumption, D-024)
+    "bottle": 500.0,  # a typical water bottle (assumption, D-024)
+}
+KG_PER_MASS_UNIT: dict[str, float] = {
+    "kg": 1.0,
+    "g": 0.001,
+    "lb": KG_PER_LB,
+    "oz": 0.028349523125,
+    "st": 6.35029318,  # UK stone
+}
+CM_PER_LENGTH_UNIT: dict[str, float] = {"cm": 1.0, "in": CM_PER_INCH, "m": 100.0}
+FL_OZ_PER_ML = 1 / ML_PER_VOLUME_UNIT["fl_oz"]
+
+
+def volume_to_ml(value: float, unit: str) -> float:
+    return value * ML_PER_VOLUME_UNIT[unit]
+
+
+def mass_to_kg(value: float, unit: str) -> float:
+    return value * KG_PER_MASS_UNIT[unit]
+
+
+def length_to_cm(value: float, unit: str) -> float:
+    return value * CM_PER_LENGTH_UNIT[unit]
+
+
+def format_volume(ml: float, display_units: DisplayUnits) -> str:
+    if display_units == "metric":
+        return f"{ml / 1000:.1f} L" if ml >= 1000 else f"{ml:.0f} ml"
+    return f"{ml * FL_OZ_PER_ML:.0f} fl oz"
+
+
+def format_load(load_kg: float, display_units: DisplayUnits) -> str:
+    """A lifting load: "135 lb" or "61.2 kg"."""
+    if display_units == "metric":
+        return f"{load_kg:.1f} kg".replace(".0 kg", " kg")
+    return f"{load_kg / KG_PER_LB:.0f} lb"
+
+
+def format_length(length_cm: float, display_units: DisplayUnits) -> str:
+    if display_units == "metric":
+        return f"{length_cm:.1f} cm"
+    return f"{length_cm / CM_PER_INCH:.1f} in"

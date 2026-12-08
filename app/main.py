@@ -21,11 +21,15 @@ from pydantic import BaseModel
 
 from app import __version__
 from app.config import Settings, get_settings
+from app.db.database import Database
 from app.errors import ConfigError
 from app.log import configure_logging, get_logger
 from app.telegram.runtime import ALLOWED_UPDATES, build_application
 from app.telegram.types import BotApplication
 from app.telegram.webhook import build_webhook_router
+from app.web import charts_page
+from app.web import health as health_ingest
+from app.web.deps import settings_dependency
 
 log = get_logger(__name__)
 
@@ -40,18 +44,6 @@ class HealthResponse(BaseModel):
     status: Literal["ok"]
     version: str
     env: str
-
-
-def settings_dependency(request: Request) -> Settings:
-    """FastAPI dependency: the `Settings` this app was built with.
-
-    `create_app` stores them on `app.state`, so tests that pass their own
-    settings to `create_app` get them everywhere, with no global to patch.
-    """
-    settings: object = request.app.state.settings
-    if not isinstance(settings, Settings):
-        raise ConfigError("app.state.settings is missing; build the app with create_app()")
-    return settings
 
 
 async def health(settings: Annotated[Settings, Depends(settings_dependency)]) -> HealthResponse:
@@ -76,7 +68,11 @@ async def bind_request_id(
     try:
         response = await call_next(request)
     except Exception:
-        log.exception("unhandled_error", method=request.method, path=request.url.path)
+        # /charts/<token> paths carry a 24 h credential: log the route, not the token.
+        path = request.url.path
+        if path.startswith("/charts/"):
+            path = "/charts/<token>"
+        log.exception("unhandled_error", method=request.method, path=path)
         response = JSONResponse(
             {"detail": "Internal Server Error", "request_id": request_id}, status_code=500
         )
@@ -93,13 +89,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     configure_logging(app_settings)
 
     telegram_application = _webhook_application(app_settings)
-    app = FastAPI(title="Mizan", version=__version__, lifespan=_lifespan(telegram_application))
+    app = FastAPI(
+        title="Mizan",
+        version=__version__,
+        lifespan=_lifespan(app_settings, telegram_application),
+    )
     app.state.settings = app_settings
     app.middleware("http")(bind_request_id)
     app.add_api_route(
         "/health", health, methods=["GET"], response_model=HealthResponse, tags=["ops"]
     )
 
+    app.include_router(health_ingest.router)
+    app.include_router(charts_page.router)
     if telegram_application is not None and app_settings.telegram_webhook_secret is not None:
         app.include_router(
             build_webhook_router(telegram_application, app_settings.telegram_webhook_secret)
@@ -119,36 +121,60 @@ def _webhook_application(settings: Settings) -> BotApplication | None:
 
 
 def _lifespan(
-    telegram_application: BotApplication | None,
+    settings: Settings, telegram_application: BotApplication | None
 ) -> Callable[[FastAPI], AbstractAsyncContextManager[None]]:
-    """Start the Telegram application with the web app, and stop it on shutdown.
+    """Open the web routes' database pool and start the Telegram application.
 
     In webhook mode nothing calls the library's own `post_init` hook (that's only
     done by its polling runner), so we call the hooks here ourselves: they open
-    and close the database pool.
+    and close the bot's database pool, API clients and the scheduler. Then the
+    webhook is registered with Telegram (with our secret and the update types we
+    handle), when PUBLIC_BASE_URL is set.
     """
 
     @asynccontextmanager
-    async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
-        if telegram_application is None:
-            yield
-            return
-        await telegram_application.initialize()
+    async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
+        database: Database | None = None
+        if settings.app_database_url is not None:
+            # Small pool: the web routes (Apple Health, /charts pages) are light.
+            database = await Database.connect(
+                settings.app_database_url.get_secret_value(), min_size=1, max_size=3
+            )
+            app.state.database = database
         started = False
         try:
-            if telegram_application.post_init is not None:
-                await telegram_application.post_init(telegram_application)
-            await telegram_application.start()
-            started = True
-            log.info("telegram_webhook_ready", allowed_updates=ALLOWED_UPDATES)
+            if telegram_application is not None:
+                await telegram_application.initialize()
+                if telegram_application.post_init is not None:
+                    await telegram_application.post_init(telegram_application)
+                await telegram_application.start()
+                started = True
+                await _register_webhook(settings, telegram_application)
             yield
         finally:
             # Runs on normal shutdown AND if startup failed half-way, so the
-            # database pool and the bot's connections are never left open.
-            if started:
-                await telegram_application.stop()
-            await telegram_application.shutdown()
-            if telegram_application.post_shutdown is not None:
-                await telegram_application.post_shutdown(telegram_application)
+            # database pools and the bot's connections are never left open.
+            if telegram_application is not None:
+                if started:
+                    await telegram_application.stop()
+                await telegram_application.shutdown()
+                if telegram_application.post_shutdown is not None:
+                    await telegram_application.post_shutdown(telegram_application)
+            if database is not None:
+                await database.close()
 
     return lifespan
+
+
+async def _register_webhook(settings: Settings, application: BotApplication) -> None:
+    """Tell Telegram where to deliver updates (idempotent; safe on every start)."""
+    secret = settings.telegram_webhook_secret
+    if settings.public_base_url is None or secret is None:
+        log.warning("webhook_not_registered", reason="PUBLIC_BASE_URL not set")
+        return
+    await application.bot.set_webhook(
+        url=f"{settings.public_base_url.rstrip('/')}/telegram/webhook",
+        secret_token=secret.get_secret_value(),
+        allowed_updates=ALLOWED_UPDATES,
+    )
+    log.info("telegram_webhook_ready", allowed_updates=ALLOWED_UPDATES)

@@ -40,11 +40,11 @@ check: db-up ## All four gates, exactly as CI runs them (no auto-fixing)
 	uv run pyright
 	uv run pytest
 
-eval: ## Golden-message evals against real LLMs (costs money; Phase 2+)
-	@echo "No evals yet: golden evals arrive in Phase 2."
+eval: ## Golden-message evals against real LLMs (costs money: about $0.05 a run)
+	uv run pytest tests/evals -m eval -o addopts=""
 
 migrate: ## Apply SQL migrations to DATABASE_URL and set the app role's password
 	uv run python -m app.db.migrate
 
-deploy: ## Deploy to Railway (Phase 6)
-	@echo "No deploy yet: Railway deploy arrives in Phase 6."
+deploy: ## Deploy to Railway (needs the Railway CLI, logged in and linked: see docs/DEPLOY.md)
+	railway up --detach

@@ -5,6 +5,7 @@ from datetime import date
 
 import pytest
 
+from app.contracts.user import ProfileUpdate
 from app.telegram import steps
 from app.telegram.steps import Invalid, Outcome, StepContext
 from app.telegram.strings import StringCatalog
@@ -71,8 +72,9 @@ def test_button_steps_accept_typed_values_too() -> None:
 
 
 @pytest.mark.parametrize("answer", ["none", "None", "no", "هیچ", "ندارم"])
-def test_none_answers_save_nothing(answer: str) -> None:
-    assert parse("conditions", answer) == Outcome()
+def test_none_answers_save_an_empty_answer(answer: str) -> None:
+    # "" = answered "nothing" (so the question isn't asked again); NULL = never asked.
+    assert parse("conditions", answer) == Outcome(profile_changes=ProfileUpdate(conditions=""))
 
 
 def test_free_text_is_saved_and_length_limited() -> None:
@@ -124,7 +126,7 @@ def test_birth_date_with_slashes() -> None:
 
 @pytest.mark.parametrize("answer", ["No.", "nothing really", "هیچی", "None!"])
 def test_more_ways_of_saying_none(answer: str) -> None:
-    assert parse("conditions", answer) == Outcome()
+    assert parse("conditions", answer) == Outcome(profile_changes=ProfileUpdate(conditions=""))
 
 
 @pytest.mark.parametrize(

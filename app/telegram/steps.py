@@ -179,13 +179,14 @@ def _parse_goal(answer: str, context: StepContext) -> Outcome | Invalid:
 
 
 def _free_text_parser(build: Callable[[str], ProfileUpdate]) -> Parser:
-    """For "type it, or tap None" steps. "None" saves nothing."""
+    """For "type it, or tap None" steps. "None" is saved as an empty text, which
+    means "answered: nothing" (NULL would mean "not asked yet")."""
 
     def parse(answer: str, _context: StepContext) -> Outcome | Invalid:
         text = answer.strip()
         words_only = re.sub(r"[^\w\s]", " ", normalize(text))
         if " ".join(words_only.split()) in _NONE_ANSWERS:
-            return Outcome()
+            return Outcome(profile_changes=build(""))
         if len(text) > MAX_FREE_TEXT:
             return Invalid("onb.error.text")
         return Outcome(profile_changes=build(text))
@@ -275,6 +276,18 @@ UNITS = Step(
     _UNITS,
 )
 TIMEZONE = Step("timezone", "onb.timezone", _parse_timezone, _TIMEZONES)
+_REPLIES = (Choice("button.reply_text", "text"), Choice("button.reply_voice", "voice"))
+REPLIES = Step(
+    "replies",
+    "settings.replies",
+    _choice_parser(
+        _REPLIES,
+        lambda value: Outcome(
+            profile_changes=ProfileUpdate.model_validate({"message_mode": value})
+        ),
+    ),
+    _REPLIES,
+)
 
 ONBOARDING: tuple[Step, ...] = (
     LANGUAGE,
@@ -352,6 +365,7 @@ SETTINGS: dict[str, Step] = {
     "language": LANGUAGE,
     "units": UNITS,
     "timezone": TIMEZONE,
+    "replies": REPLIES,
     **{step.name: step for step in ONBOARDING if step.name in PROFILE_FIELDS},
     **{
         f"slot_{slot}": Step(
@@ -371,6 +385,7 @@ SETTINGS_MENU = (
     Choice("button.timezone", "timezone"),
     Choice("button.times", "times"),
     Choice("button.profile", "profile"),
+    Choice("button.replies", "replies"),
     _DONE,
 )
 SLOT_MENU = (*(Choice(f"button.{slot}", slot) for slot in SLOTS), _DONE)

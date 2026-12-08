@@ -5,9 +5,13 @@ description = "Telegram-based AI health and weight-loss coach"
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [
+    "anthropic>=2.18.0",
+    "apscheduler>=3.11.3",
     "asyncpg>=0.32.0",
     "fastapi>=0.165.2",
     "httpx>=0.29.0",
+    "matplotlib>=3.11.2",
+    "openai>=3.66.0",
     "pydantic>=2.14.4",
     "pydantic-settings>=2.16.4",
     "python-telegram-bot>=22.1",

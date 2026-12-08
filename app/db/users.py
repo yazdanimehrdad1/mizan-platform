@@ -28,6 +28,12 @@ async def find_user(db: Database, telegram_id: int) -> User | None:
         return await _load_user(scope)
 
 
+async def get_user(db: Database, user_id: UUID) -> User:
+    """The user with this id (the scheduler works from ids)."""
+    async with db.user_scope(user_id) as scope:
+        return await _load_user(scope)
+
+
 async def register_user(db: Database, telegram_id: int, *, is_admin: bool, first_step: str) -> User:
     """Create a user + empty profile and set the first onboarding step."""
     user_id = await db.register_user(telegram_id, is_admin=is_admin)
@@ -118,3 +124,9 @@ def _set_clause(changes: BaseModel, *, first_param: int) -> tuple[str, list[obje
         f", {column} = ${first_param + index}" for index, column in enumerate(provided)
     )
     return assignments, list(provided.values())
+
+
+async def delete_user(db: Database, user_id: UUID) -> None:
+    """/delete_my_data: remove the user row; every other table cascades from it."""
+    async with db.user_scope(user_id) as scope:
+        await scope.execute("delete from users where id = $1", user_id)

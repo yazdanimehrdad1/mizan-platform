@@ -96,3 +96,15 @@ class Database:
         if user_id is None:
             raise DatabaseError("register_user returned no id")
         return user_id
+
+    async def scheduled_user_ids(self) -> list[UUID]:
+        """Every active user who has finished onboarding (for the scheduler)."""
+        records = await self._pool.fetch("select app_private.scheduled_user_ids() as id")
+        return [record["id"] for record in records]
+
+    async def find_user_by_health_token(self, token_hash: str) -> UUID | None:
+        """Health webhook: the user whose token hashes to `token_hash`, or None."""
+        user_id: UUID | None = await self._pool.fetchval(
+            "select app_private.find_user_by_health_token($1)", token_hash
+        )
+        return user_id

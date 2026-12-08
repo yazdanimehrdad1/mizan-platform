@@ -104,13 +104,15 @@ async def test_owner_onboarding_saves_a_correct_profile(
     assert profile.height_cm == 170.2
     assert profile.goal_weight_kg == 65.77  # 145 lb, stored in kg
     assert profile.activity_level == "moderate"
-    assert (profile.conditions, profile.medications) == (None, None)
+    assert (profile.conditions, profile.medications) == ("", "")  # answered "none"
     assert profile.food_dislikes == "cilantro"
     assert (profile.dnd_end, profile.dnd_start) == (time(6, 30), time(22, 30))
     assert profile.slot_morning == time(8, 0)
     assert await users_repo.latest_weight_kg(database, user.id) == 74.84
 
-    assert len(replies) == 1  # no doctor note without conditions/medications
+    # Summary + starting targets; no doctor note without conditions/medications.
+    assert len(replies) == 2
+    assert "kcal" in replies[1].text
     summary = replies[0].text
     for expected in (
         "Sam",
@@ -127,8 +129,8 @@ async def test_owner_onboarding_saves_a_correct_profile(
 async def test_conditions_trigger_the_doctor_note(conversation: Conversation) -> None:
     replies = await complete_onboarding(conversation, conditions="type 2 diabetes")
 
-    assert len(replies) == 2
-    assert "doctor" in replies[1].text
+    assert len(replies) == 3
+    assert "doctor" in replies[-1].text
 
 
 async def test_invalid_answer_keeps_the_same_question(conversation: Conversation) -> None:
@@ -153,7 +155,7 @@ async def test_start_resumes_an_unfinished_onboarding(conversation: Conversation
 
     resumed = await command(conversation, "start")
 
-    assert resumed[0].text == "What should I call you?"
+    assert resumed[0].text.startswith("What should I call you?")
 
 
 async def test_old_buttons_are_ignored(conversation: Conversation) -> None:
@@ -164,14 +166,6 @@ async def test_old_buttons_are_ignored(conversation: Conversation) -> None:
     replies = await tap(conversation, first_question, "فارسی")
 
     assert "units" in replies[0].text
-
-
-async def test_free_text_after_onboarding_is_echoed(conversation: Conversation) -> None:
-    await complete_onboarding(conversation)
-
-    replies = await say(conversation, "had two eggs")
-
-    assert "had two eggs" in replies[0].text
 
 
 async def test_settings_change_language_and_replies_switch_to_persian(
@@ -186,8 +180,9 @@ async def test_settings_change_language_and_replies_switch_to_persian(
     assert saved[0].text == "ذخیره شد ✓"
     user = await users_repo.find_user(database, OWNER_ID)
     assert user is not None and user.language == "fa"
-    echo = await say(conversation, "سلام")
-    assert echo[0].text.startswith("دریافت شد")
+    # Without LLM services a free message gets the "not sure what to log" text, in Persian.
+    answer = await say(conversation, "سلام")
+    assert answer[0].text.startswith("مطمئن نیستم")
 
 
 async def test_mixed_language_gets_persian_fixed_texts(conversation: Conversation) -> None:
@@ -263,7 +258,8 @@ async def test_typing_while_a_menu_is_open_closes_it_and_handles_the_message(
 
     replies = await say(conversation, "had oatmeal")
 
-    assert "had oatmeal" in replies[0].text  # handled like any message, not "tap a button"
+    # Handled like any free message (here: no LLM, so "not sure"), not "tap a button".
+    assert replies[0].text.startswith("Not sure what to log")
 
 
 async def test_start_leaves_a_settings_question(
@@ -353,12 +349,12 @@ async def test_persian_onboarding_uses_persian_texts_and_digits(
     assert await users_repo.latest_weight_kg(database, user.id) == 80.0
 
 
-async def test_photos_get_a_polite_not_yet(conversation: Conversation) -> None:
+async def test_unreadable_files_get_a_polite_answer(conversation: Conversation) -> None:
     await complete_onboarding(conversation)
 
     replies = await conversation.handle(Incoming(telegram_id=OWNER_ID, unsupported_media=True))
 
-    assert "photos or voice notes" in replies[0].text
+    assert "can't read that kind of file" in replies[0].text
 
 
 async def test_photos_from_strangers_are_refused(conversation: Conversation) -> None:
@@ -371,3 +367,18 @@ def test_error_reply_is_bilingual(conversation: Conversation) -> None:
     text = conversation.error_reply().text
 
     assert "went wrong" in text and "مشکل" in text
+
+
+async def test_voice_replies_can_be_switched_on_in_settings(
+    conversation: Conversation, database: Database
+) -> None:
+    await complete_onboarding(conversation)
+    menu = await command(conversation, "settings")
+    question = await tap(conversation, menu, "Replies: text or voice")
+
+    saved = await tap(conversation, question, "Voice notes")
+
+    assert saved[0].text == "Saved ✓"
+    user = await users_repo.find_user(database, OWNER_ID)
+    assert user is not None
+    assert (await users_repo.get_profile(database, user.id)).message_mode == "voice"

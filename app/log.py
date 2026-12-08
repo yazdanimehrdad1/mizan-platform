@@ -38,9 +38,30 @@ def configure_logging(settings: Settings) -> None:
         # the configuration applied later in create_app().
         cache_logger_on_first_use=False,
     )
+    # Libraries (uvicorn, apscheduler...) log through Python's standard `logging`.
+    # Send those lines through the same renderer, so Railway sees one format.
+    level = logging.getLevelNamesMapping()[settings.log_level]
+    handler = logging.StreamHandler()
+    handler.setFormatter(
+        structlog.stdlib.ProcessorFormatter(
+            foreign_pre_chain=[
+                structlog.processors.add_log_level,
+                structlog.processors.TimeStamper(fmt="iso", utc=True),
+            ],
+            processors=[structlog.stdlib.ProcessorFormatter.remove_processors_meta, renderer],
+        )
+    )
+    root = logging.getLogger()
+    root.handlers = [handler]
+    root.setLevel(level)
+    for uvicorn_logger in ("uvicorn", "uvicorn.error", "uvicorn.access"):
+        logging.getLogger(uvicorn_logger).handlers = []
+        logging.getLogger(uvicorn_logger).propagate = True
     # The HTTP client logs every request URL at INFO, and Telegram URLs contain the
     # bot token. Keep those libraries at WARNING so the token never reaches logs.
-    for noisy_library in ("httpx", "httpcore", "telegram"):
+    # uvicorn's access log would print /charts/<token> paths (a 24 h credential),
+    # and apscheduler logs every minute's run: both at WARNING too.
+    for noisy_library in ("httpx", "httpcore", "telegram", "uvicorn.access", "apscheduler"):
         logging.getLogger(noisy_library).setLevel(logging.WARNING)
 
 
